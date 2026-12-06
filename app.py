@@ -4,9 +4,14 @@ from pathlib import Path
 import uuid
 import os
 import threading
-
-app = Flask(__name__)
 BASE = Path(__file__).resolve().parent
+
+app = Flask(
+    __name__,
+    template_folder=str(BASE / "templates"),
+    static_folder=str(BASE / "static")
+)
+
 DOWNLOADS = BASE / "downloads"
 DOWNLOADS.mkdir(exist_ok=True)
 
