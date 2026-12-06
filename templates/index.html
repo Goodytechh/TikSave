@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#101828">
+  <title>TikSave — TikTok Video Downloader</title>
+  <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+  <main class="wrap">
+    <header class="brand">
+      <div class="logo">T</div>
+      <div>
+        <h1>TikSave</h1>
+        <p>Save videos you love</p>
+      </div>
+    </header>
+    <section class="panel">
+      <span class="eyebrow">FREE VIDEO DOWNLOADER</span>
+      <h2>Download TikTok videos</h2>
+      <p class="intro">Paste a public TikTok video link below to get started.</p>
+      <form id="downloadForm">
+        <label for="videoUrl">TikTok video link</label>
+        <div class="inputrow">
+          <input id="videoUrl" type="url" placeholder="https://www.tiktok.com/..." required>
+          <button id="previewBtn" type="button">Preview</button>
+        </div>
+        <div id="preview" class="preview hidden">
+          <img id="thumb" alt="Video thumbnail">
+          <div id="videoTitle"></div>
+        </div>
+        <button class="download" id="downloadBtn" type="submit">Download video</button>
+      </form>
+      <p id="status" class="status" role="status"></p>
+      <p class="note">Only download content you have permission to save. TikSave is an independent tool and is not affiliated with TikTok.</p>
+    </section>
+    <footer>© 2026 TikSave</footer>
+  </main>
+  <script src="{{ url_for('static', filename='app.js') }}"></script>
+</body>
+</html>
