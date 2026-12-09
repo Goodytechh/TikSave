@@ -47,10 +47,12 @@ def valid_tiktok_url(url):
 # YT-DLP CONFIGURATION
 # --------------------------------------------------
 
+
 def get_ydl_options(**extra):
     options = {
-        "quiet": True,
-        "no_warnings": True,
+        "quiet": False,
+        "no_warnings": False,
+        "verbose": True,
         "noplaylist": True,
         "socket_timeout": 20,
         "retries": 3,
@@ -61,6 +63,7 @@ def get_ydl_options(**extra):
 
     options.update(extra)
     return options
+
 
 
 # --------------------------------------------------
