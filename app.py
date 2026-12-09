@@ -1,9 +1,15 @@
+
 from flask import Flask, render_template, request, send_file, jsonify
 from yt_dlp import YoutubeDL
 from pathlib import Path
+from urllib.parse import urlparse
 import uuid
-import os
-import threading
+import logging
+
+# --------------------------------------------------
+# APPLICATION SETUP
+# --------------------------------------------------
+
 BASE = Path(__file__).resolve().parent
 
 app = Flask(
@@ -15,79 +21,206 @@ app = Flask(
 DOWNLOADS = BASE / "downloads"
 DOWNLOADS.mkdir(exist_ok=True)
 
-# Temporary files are named uniquely to avoid collisions between downloads.
-jobs = {}
-lock = threading.Lock()
+logging.basicConfig(level=logging.INFO)
 
-def valid_tiktok_url(url: str) -> bool:
-    from urllib.parse import urlparse
+# --------------------------------------------------
+# TIKTOK URL VALIDATION
+# --------------------------------------------------
+
+def valid_tiktok_url(url):
     try:
-        host = (urlparse(url).hostname or "").lower()
-        return host == "tiktok.com" or host.endswith(".tiktok.com")
+        parsed = urlparse(url)
+        host = (parsed.hostname or "").lower()
+
+        return (
+            parsed.scheme in ("http", "https")
+            and (
+                host == "tiktok.com"
+                or host.endswith(".tiktok.com")
+            )
+        )
     except Exception:
         return False
+
+
+# --------------------------------------------------
+# YT-DLP CONFIGURATION
+# --------------------------------------------------
+
+def get_ydl_options(**extra):
+    options = {
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "socket_timeout": 20,
+        "retries": 3,
+        "extractor_retries": 2,
+        "fragment_retries": 3,
+        "impersonate": "chrome",
+    }
+
+    options.update(extra)
+    return options
+
+
+# --------------------------------------------------
+# HOME PAGE
+# --------------------------------------------------
 
 @app.get("/")
 def home():
     return render_template("index.html")
 
+
+# --------------------------------------------------
+# VIDEO PREVIEW
+# --------------------------------------------------
+
 @app.post("/api/info")
 def info():
+
     data = request.get_json(silent=True) or {}
     url = (data.get("url") or "").strip()
+
     if not valid_tiktok_url(url):
-        return jsonify(error="Please enter a valid TikTok video URL."), 400
+        return jsonify(
+            error="Please enter a valid TikTok video URL."
+        ), 400
+
     try:
-        opts = {"quiet": True, "no_warnings": True, "skip_download": True}
+        opts = get_ydl_options(
+            skip_download=True
+        )
+
         with YoutubeDL(opts) as ydl:
             meta = ydl.extract_info(url, download=False)
+
+        if not meta:
+            return jsonify(
+                error="TikTok did not return video information."
+            ), 422
+
         return jsonify({
             "title": meta.get("title") or "TikTok video",
             "thumbnail": meta.get("thumbnail"),
             "duration": meta.get("duration"),
-            "uploader": meta.get("uploader") or meta.get("channel") or "TikTok creator"
+            "uploader": (
+                meta.get("uploader")
+                or meta.get("channel")
+                or "TikTok creator"
+            )
         })
+
     except Exception as exc:
-        return jsonify(error="Could not retrieve this video. It may be private, unavailable, or restricted. Details: " + str(exc)[:240]), 422
+
+        app.logger.exception("TikTok preview failed")
+
+        return jsonify(
+            error=(
+                "Could not retrieve this video. "
+                "It may be unavailable or restricted. "
+                "Details: " + str(exc)[:400]
+            )
+        ), 422
+
+
+# --------------------------------------------------
+# VIDEO DOWNLOAD
+# --------------------------------------------------
 
 @app.post("/api/download")
 def download():
+
     data = request.get_json(silent=True) or {}
     url = (data.get("url") or "").strip()
+
     if not valid_tiktok_url(url):
-        return jsonify(error="Please enter a valid TikTok video URL."), 400
+        return jsonify(
+            error="Please enter a valid TikTok video URL."
+        ), 400
 
     job_id = uuid.uuid4().hex
-    outtmpl = str(DOWNLOADS / f"{job_id}.%(ext)s")
-    opts = {
-        "quiet": True,
-        "no_warnings": True,
-        "outtmpl": outtmpl,
-        # Prefer a ready-to-download MP4 to avoid unnecessary merging.
-        # Fall back to the best available stream when MP4 is unavailable.
-        "format": "best[ext=mp4]/best",
-        "noplaylist": True,
-        "restrictfilenames": True,
-        "retries": 3,
-        "fragment_retries": 3,
-        "concurrent_fragment_downloads": 8,
-        "socket_timeout": 15,
-        "continuedl": True,
-    }
+
+    outtmpl = str(
+        DOWNLOADS / f"{job_id}.%(ext)s"
+    )
+
+    opts = get_ydl_options(
+        outtmpl=outtmpl,
+        format="best[ext=mp4]/best",
+        restrictfilenames=True,
+        continuedl=True,
+        concurrent_fragment_downloads=4,
+    )
+
     try:
+
         with YoutubeDL(opts) as ydl:
-            info_data = ydl.extract_info(url, download=True)
-            filepath = Path(ydl.prepare_filename(info_data))
+
+            info_data = ydl.extract_info(
+                url,
+                download=True
+            )
+
+            filepath = Path(
+                ydl.prepare_filename(info_data)
+            )
+
+            # Locate the downloaded file if its
+            # extension differs from the expected one.
+
             if not filepath.exists():
-                candidates = list(DOWNLOADS.glob(job_id + ".*"))
+
+                candidates = list(
+                    DOWNLOADS.glob(job_id + ".*")
+                )
+
                 if candidates:
                     filepath = candidates[0]
+
             if not filepath.exists():
-                return jsonify(error="The download completed but the file could not be located."), 500
-        return send_file(filepath, as_attachment=True, download_name=f"TikSave-{job_id[:8]}{filepath.suffix}")
+                return jsonify(
+                    error="Download finished but the video file could not be located."
+                ), 500
+
+        return send_file(
+            filepath,
+            as_attachment=True,
+            download_name=(
+                f"TikSave-{job_id[:8]}{filepath.suffix}"
+            )
+        )
+
     except Exception as exc:
-        return jsonify(error="Download failed. The video may be private, restricted, or unavailable. Details: " + str(exc)[:240]), 422
+
+        app.logger.exception("TikTok download failed")
+
+        return jsonify(
+            error=(
+                "Download failed. The video may be "
+                "unavailable or restricted. Details: "
+                + str(exc)[:400]
+            )
+        ), 422
+
+
+# --------------------------------------------------
+# HEALTH CHECK
+# --------------------------------------------------
+
+@app.get("/health")
+def health():
+    return jsonify(status="TikSave is running")
+
+
+# --------------------------------------------------
+# APPLICATION START
+# --------------------------------------------------
 
 if __name__ == "__main__":
-    # Local-only by default: not exposed to the public internet.
-    app.run(host="127.0.0.1", port=5000, debug=False)
+
+    app.run(
+        host="0.0.0.0",
+        port=5000,
+        debug=False
+    )
